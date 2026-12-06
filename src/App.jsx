@@ -1,3 +1,12 @@
+/**
+ * ============================================================================
+ * APP:     rsc_event_control (App 2 — Live Event Delivery, Fleet Readiness & RACI)
+ * VERSION: v1.4.0 (Batch 1 — Live Fleet Readiness Toggles & Event Asset Strip)
+ * UPDATED: 6 December 2026
+ * DB:      rsc-events-database (Collections: rsc_event_raci, rsc_resources, rsc_system_lists)
+ * ============================================================================
+ */
+const APP_VERSION = 'v1.4.0 • Batch 1';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   collection,
@@ -6,6 +15,7 @@ import {
   setDoc,
   updateDoc,
   addDoc,
+  deleteDoc,
 } from 'firebase/firestore';
 import { signInAnonymously, onAuthStateChanged, signOut } from 'firebase/auth';
 import { db, auth } from './firebase';
@@ -31,9 +41,11 @@ import {
   Radio,
   LifeBuoy,
   RefreshCw,
+  Anchor,
+  Wrench,
 } from 'lucide-react';
 
-// Shared Committee Access PIN (matches App 1)
+// Shared Committee Access PIN (matches rsc_event_management)
 const CLUB_ACCESS_PIN = 'RSC2027';
 
 // --- BRAND EMBLEM: RUTLAND SAILING CLUB BURGEE ---
@@ -89,6 +101,82 @@ function RscFlagEmblem({ className = 'w-11 h-11' }) {
     </svg>
   );
 }
+
+// --- DEFAULT CLUB RESOURCES (SHARED ACROSS BOTH APPS IN rsc_resources) ---
+const DEFAULT_CLUB_RESOURCES = [
+  {
+    id: 'res-cb-1',
+    name: 'Committee Boat 1 (Rutland Start)',
+    category: 'On-Water Fleet',
+    status: 'ready', // ready | restricted | out-of-service
+    note: 'Fuelled & VHF checked.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-ml-1',
+    name: 'Mark Layer 1',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Inflatable & ground tackle loaded.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-1',
+    name: 'Safety RIB 1',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-2',
+    name: 'Safety RIB 2',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-3',
+    name: 'Safety RIB 3',
+    category: 'On-Water Fleet',
+    status: 'restricted',
+    note: 'Trim gauge intermittent — fine for inner harbour / inshore cover.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-rib-4',
+    name: 'Safety RIB 4',
+    category: 'On-Water Fleet',
+    status: 'ready',
+    note: 'Ready for duty.',
+    ownerRole: 'Head Coxswain',
+  },
+  {
+    id: 'res-racebox',
+    name: 'Main Race Box / Crow’s Nest',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Hooter, flags & base VHF operational.',
+    ownerRole: 'Race Officials (RJ)',
+  },
+  {
+    id: 'res-galley',
+    name: 'Clubhouse Main Hall & Galley',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Available for briefings & prize-giving.',
+    ownerRole: 'Galley Lead',
+  },
+  {
+    id: 'res-slipway',
+    name: 'Main Slipways & Beach Matting',
+    category: 'Ashore & Facilities',
+    status: 'ready',
+    note: 'Clear access; Check-Clean-Dry station active.',
+    ownerRole: 'Beachmaster',
+  },
+];
 
 // --- DEFAULT SYSTEM LISTS (STORED IN FIRESTORE & EDITABLE IN ADMIN TAB) ---
 const DEFAULT_SYSTEM_LISTS = {
@@ -189,7 +277,7 @@ const DEFAULT_SYSTEM_LISTS = {
       id: 'cp-1',
       step: 'Step 1: Governance Handover (No Recurring Roll-Overs)',
       detail:
-        'Delivery begins once the Full Sailing Committee confirms calendar dates in App 1 and a named RSC Member Coordinator is assigned.',
+        'Delivery begins once the Full Sailing Committee confirms calendar dates in rsc_event_management and a named RSC Member Coordinator is assigned.',
     },
     {
       id: 'cp-2',
@@ -227,6 +315,7 @@ const SEED_EVENTS_RACI = [
     ood: 'Archie Baker (OOD)',
     beachmaster: 'Dave Wilkins / Shore Lead',
     isLargeOrWinterEvent: true,
+    allocatedResourceIds: ['res-cb-1', 'res-ml-1', 'res-rib-1', 'res-rib-2', 'res-rib-3', 'res-galley', 'res-slipway'],
     tasks: [
       {
         id: 't1',
@@ -336,6 +425,7 @@ const SEED_EVENTS_RACI = [
     ood: 'Archie Baker (OOD)',
     beachmaster: 'Mandatory (Mass One-Start Launch)',
     isLargeOrWinterEvent: true,
+    allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-rib-4', 'res-racebox', 'res-slipway'],
     tasks: [
       {
         id: 'l1',
@@ -394,13 +484,14 @@ export default function App() {
 
   // Firestore Live State
   const [events, setEvents] = useState([]);
+  const [resources, setResources] = useState([]);
   const [systemLists, setSystemLists] = useState(DEFAULT_SYSTEM_LISTS);
   const [dbStatus, setDbStatus] = useState('connecting');
   const [dbError, setDbError] = useState('');
 
   // UI Navigation State
   const [selectedEventId, setSelectedEventId] = useState('');
-  const [activeView, setActiveView] = useState('dashboard'); // dashboard | my-raci | guide | admin
+  const [activeView, setActiveView] = useState('dashboard'); // dashboard | resources | my-raci | guide | admin
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState('All Roles');
 
@@ -410,6 +501,13 @@ export default function App() {
   const [newTaskRole, setNewTaskRole] = useState('Member Coordinator');
   const [editingLeaders, setEditingLeaders] = useState(false);
   const [leaderForm, setLeaderForm] = useState({ coordinator: '', ood: '', beachmaster: '' });
+
+  // Resource Readiness & Add Resource State
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [newResName, setNewResName] = useState('');
+  const [newResCategory, setNewResCategory] = useState('On-Water Fleet');
+  const [newResOwner, setNewResOwner] = useState('Head Coxswain');
 
   // Lists & Templates Admin State
   const [newRoleName, setNewRoleName] = useState('');
@@ -441,6 +539,7 @@ export default function App() {
     if (!user) return;
 
     const raciRef = collection(db, 'rsc_event_raci');
+    const resourcesRef = collection(db, 'rsc_resources');
     const listsDocRef = doc(db, 'rsc_system_lists', 'app2_master_lists');
 
     const unsubEvents = onSnapshot(
@@ -467,6 +566,25 @@ export default function App() {
       }
     );
 
+    const unsubResources = onSnapshot(
+      resourcesRef,
+      async (snapshot) => {
+        if (snapshot.empty) {
+          for (const res of DEFAULT_CLUB_RESOURCES) {
+            await setDoc(doc(db, 'rsc_resources', res.id), res);
+          }
+        } else {
+          const loadedRes = snapshot.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name));
+          setResources(loadedRes);
+        }
+      },
+      (err) => {
+        console.error('Firestore resources error:', err);
+      }
+    );
+
     const unsubLists = onSnapshot(
       listsDocRef,
       async (docSnap) => {
@@ -483,6 +601,7 @@ export default function App() {
 
     return () => {
       unsubEvents();
+      unsubResources();
       unsubLists();
     };
   }, [user]);
@@ -508,11 +627,22 @@ export default function App() {
   const handleLockPortal = async () => {
     await signOut(auth);
     setEvents([]);
+    setResources([]);
   };
 
   const currentEvent = useMemo(
     () => events.find((e) => e.id === selectedEventId) || events[0],
     [events, selectedEventId]
+  );
+
+  const eventAllocatedResources = useMemo(() => {
+    const ids = new Set(currentEvent?.allocatedResourceIds || []);
+    return resources.filter((r) => ids.has(r.id));
+  }, [currentEvent, resources]);
+
+  const resourceWarnings = useMemo(
+    () => eventAllocatedResources.filter((r) => r.status !== 'ready'),
+    [eventAllocatedResources]
   );
 
   const stats = useMemo(() => {
@@ -524,6 +654,47 @@ export default function App() {
     const pct = total === 0 ? 0 : Math.round((done / total) * 100);
     return { total, done, inProgress, blocked, pct };
   }, [currentEvent]);
+
+  // --- RESOURCE READINESS & EVENT ALLOCATION MUTATIONS ---
+  const handleSetResourceStatus = async (resourceId, nextStatus) => {
+    await updateDoc(doc(db, 'rsc_resources', resourceId), { status: nextStatus });
+  };
+
+  const handleSaveResourceNote = async (resourceId) => {
+    await updateDoc(doc(db, 'rsc_resources', resourceId), { note: noteDraft.trim() });
+    setEditingNoteId(null);
+    setNoteDraft('');
+  };
+
+  const handleToggleEventResource = async (resourceId) => {
+    if (!currentEvent) return;
+    const existing = currentEvent.allocatedResourceIds || [];
+    const updated = existing.includes(resourceId)
+      ? existing.filter((id) => id !== resourceId)
+      : [...existing, resourceId];
+    await updateDoc(doc(db, 'rsc_event_raci', currentEvent.id), {
+      allocatedResourceIds: updated,
+    });
+  };
+
+  const handleAddResource = async (e) => {
+    e.preventDefault();
+    if (!newResName.trim()) return;
+    const id = `res-${Date.now()}`;
+    await setDoc(doc(db, 'rsc_resources', id), {
+      id,
+      name: newResName.trim(),
+      category: newResCategory,
+      status: 'ready',
+      note: 'Ready for duty.',
+      ownerRole: newResOwner,
+    });
+    setNewResName('');
+  };
+
+  const handleDeleteResource = async (resourceId) => {
+    await deleteDoc(doc(db, 'rsc_resources', resourceId));
+  };
 
   // --- TASK ACTIONS (PERSISTED IN FIRESTORE) ---
   const cycleTaskStatus = async (taskId) => {
@@ -592,6 +763,7 @@ export default function App() {
       ood: newEventOod.trim() || 'TBC',
       beachmaster: newEventBeachmaster.trim() || 'TBC',
       isLargeOrWinterEvent: true,
+      allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
       tasks: seededTasks,
     });
     setSelectedEventId(docRef.id);
@@ -737,7 +909,7 @@ export default function App() {
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Enter the RSC Committee Access PIN to unlock live RACI task sync, OOD/Beachmaster
-              assignments, and system templates.
+              assignments, and fleet readiness controls.
             </p>
           </div>
 
@@ -779,10 +951,33 @@ export default function App() {
 
   const navItems = [
     { id: 'dashboard', label: 'Progress & RACI', icon: ClipboardCheck },
+    { id: 'resources', label: 'Fleet & Asset Readiness', icon: Anchor },
     { id: 'my-raci', label: 'My Role View', icon: ShieldCheck },
     { id: 'guide', label: 'Coordinator & Safety Pack', icon: BookOpen },
     { id: 'admin', label: 'Lists & Templates Admin', icon: Settings },
   ];
+
+  const renderStatusBadge = (status) => {
+    if (status === 'ready') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+          ● Green — Ready
+        </span>
+      );
+    }
+    if (status === 'restricted') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+          ▲ Amber — Restricted
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+        ■ Red — Out of Service
+      </span>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16">
@@ -797,11 +992,11 @@ export default function App() {
                   Rutland Sailing Club
                 </h1>
                 <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
-                  v1.2.0
+                  v1.4.0 • Batch 1
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
-                Live Event Delivery & RACI Tracker
+                Live Event Delivery, Fleet Readiness & RACI Control
               </p>
             </div>
           </div>
@@ -870,6 +1065,11 @@ export default function App() {
                   >
                     <Icon className="w-4 h-4" />
                     {item.label}
+                    {item.id === 'resources' && resourceWarnings.length > 0 && (
+                      <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-rose-500 text-white">
+                        {resourceWarnings.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -965,7 +1165,7 @@ export default function App() {
           </form>
         )}
 
-        {/* LEADERSHIP & READINESS STRIP */}
+        {/* LEADERSHIP, READINESS & ALLOCATED FLEET STRIP */}
         {currentEvent && (
           <div className="bg-[#0E1E36] rounded-2xl border border-slate-800 p-4 shadow-lg space-y-3">
             {editingLeaders ? (
@@ -1069,11 +1269,44 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* Live Allocated Fleet & Facility Pills */}
+            <div className="pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-slate-400 uppercase mr-1 flex items-center gap-1">
+                  <Anchor className="w-3.5 h-3.5 text-yellow-400" /> Allocated Fleet & Facilities:
+                </span>
+                {eventAllocatedResources.length === 0 ? (
+                  <span className="text-slate-500 italic">No assets assigned yet</span>
+                ) : (
+                  eventAllocatedResources.map((res) => (
+                    <span
+                      key={res.id}
+                      className={`px-2.5 py-0.5 rounded-full font-semibold border ${
+                        res.status === 'ready'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : res.status === 'restricted'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                          : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      }`}
+                    >
+                      {res.name}
+                    </span>
+                  ))
+                )}
+              </div>
+              <button
+                onClick={() => setActiveView('resources')}
+                className="text-yellow-400 hover:underline font-bold"
+              >
+                Manage Fleet & Readiness →
+              </button>
+            </div>
           </div>
         )}
 
         {/* =================================================================== */}
-        {/* VIEW 1 & 2: LIVE RACI MATRIX & ROLE FILTER                          */}
+        {/* VIEW 1 & 3: LIVE RACI MATRIX & ROLE FILTER                          */}
         {/* =================================================================== */}
         {(activeView === 'dashboard' || activeView === 'my-raci') && currentEvent && (
           <div className="space-y-4">
@@ -1243,7 +1476,195 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* VIEW 3: COORDINATOR & SAFETY ON THE WATER PACK                      */}
+        {/* VIEW 2: FLEET & ASSET READINESS (BOSUN / FACILITIES / OOD CONTROL)  */}
+        {/* =================================================================== */}
+        {activeView === 'resources' && (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xl font-bold text-white">
+                  Fleet & Facility Readiness Board (Live Synced with rsc_event_management)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-400">
+                  Toggle live Green / Amber / Red readiness flags, log defect notes, and assign
+                  boats or facilities to <strong className="text-yellow-300">{currentEvent?.name}</strong>.
+                </p>
+              </div>
+            </div>
+
+            {/* Active Warnings Banner */}
+            {resourceWarnings.length > 0 && (
+              <div className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs space-y-1">
+                <p className="font-bold flex items-center gap-1.5 text-amber-300">
+                  <Wrench className="w-4 h-4" /> Attention Required on Allocated Assets:
+                </p>
+                {resourceWarnings.map((w) => (
+                  <p key={w.id}>
+                    • <strong>{w.name}</strong> ({w.status.toUpperCase()}): {w.note || 'Check with Bosun/Facilities'}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {/* Resource Cards Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {resources.map((res) => {
+                const isAllocated = (currentEvent?.allocatedResourceIds || []).includes(res.id);
+                return (
+                  <div
+                    key={res.id}
+                    className={`bg-[#0E1E36] rounded-2xl border p-4 space-y-3 shadow-lg ${
+                      res.status === 'out-of-service'
+                        ? 'border-rose-500/50'
+                        : res.status === 'restricted'
+                        ? 'border-amber-500/40'
+                        : 'border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-bold uppercase text-slate-400 block">
+                          {res.category} • {res.ownerRole}
+                        </span>
+                        <h3 className="text-sm font-extrabold text-white mt-0.5">{res.name}</h3>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteResource(res.id)}
+                        className="text-slate-600 hover:text-rose-400 p-1"
+                        title="Remove Asset"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      {renderStatusBadge(res.status)}
+                      <button
+                        onClick={() => handleToggleEventResource(res.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                          isAllocated
+                            ? 'bg-yellow-400 text-slate-950 border-yellow-300'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        {isAllocated ? '✓ Assigned to Event' : '+ Assign to Event'}
+                      </button>
+                    </div>
+
+                    {/* Bosun / Facilities 3-State Readiness Switcher */}
+                    <div className="grid grid-cols-3 gap-1.5 pt-1">
+                      <button
+                        onClick={() => handleSetResourceStatus(res.id, 'ready')}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold border ${
+                          res.status === 'ready'
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-emerald-300'
+                        }`}
+                      >
+                        Green
+                      </button>
+                      <button
+                        onClick={() => handleSetResourceStatus(res.id, 'restricted')}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold border ${
+                          res.status === 'restricted'
+                            ? 'bg-amber-400 text-slate-950 border-amber-300'
+                            : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-amber-300'
+                        }`}
+                      >
+                        Amber
+                      </button>
+                      <button
+                        onClick={() => handleSetResourceStatus(res.id, 'out-of-service')}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold border ${
+                          res.status === 'out-of-service'
+                            ? 'bg-rose-500 text-white border-rose-400'
+                            : 'bg-[#091426] text-slate-400 border-slate-800 hover:text-rose-300'
+                        }`}
+                      >
+                        Red (OOS)
+                      </button>
+                    </div>
+
+                    {/* Bosun / Defect Note */}
+                    {editingNoteId === res.id ? (
+                      <div className="flex gap-1.5 pt-1">
+                        <input
+                          value={noteDraft}
+                          onChange={(e) => setNoteDraft(e.target.value)}
+                          placeholder="Enter readiness / defect note..."
+                          className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                        />
+                        <button
+                          onClick={() => handleSaveResourceNote(res.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        onClick={() => {
+                          setEditingNoteId(res.id);
+                          setNoteDraft(res.note || '');
+                        }}
+                        className="p-2.5 rounded-lg bg-[#091426] border border-slate-800/90 text-xs text-slate-300 cursor-pointer hover:border-slate-600 flex items-center justify-between gap-2"
+                      >
+                        <span>{res.note || 'Tap to add readiness/defect note...'}</span>
+                        <Edit3 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Flexible Add New Club Resource Form */}
+            <form
+              onSubmit={handleAddResource}
+              className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs"
+            >
+              <span className="font-bold text-yellow-400 whitespace-nowrap">
+                + Add Club Asset / Space:
+              </span>
+              <input
+                required
+                placeholder="Asset name (e.g. Safety RIB 5, Training Room, Overflow Dinghy Park)"
+                value={newResName}
+                onChange={(e) => setNewResName(e.target.value)}
+                className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              />
+              <select
+                value={newResCategory}
+                onChange={(e) => setNewResCategory(e.target.value)}
+                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              >
+                <option value="On-Water Fleet">On-Water Fleet</option>
+                <option value="Club Training Fleet">Club Training Fleet</option>
+                <option value="Ashore & Facilities">Ashore & Facilities</option>
+              </select>
+              <select
+                value={newResOwner}
+                onChange={(e) => setNewResOwner(e.target.value)}
+                className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white"
+              >
+                {(systemLists.roles || []).map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold"
+              >
+                Add Resource
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* =================================================================== */}
+        {/* VIEW 4: COORDINATOR & SAFETY ON THE WATER PACK                      */}
         {/* =================================================================== */}
         {activeView === 'guide' && (
           <div className="space-y-5">
@@ -1322,7 +1743,7 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* VIEW 4: LISTS & TEMPLATES ADMIN (LIVE FIRESTORE SYSTEM LISTS)       */}
+        {/* VIEW 5: LISTS & TEMPLATES ADMIN (LIVE FIRESTORE SYSTEM LISTS)       */}
         {/* =================================================================== */}
         {activeView === 'admin' && (
           <div className="space-y-6">
