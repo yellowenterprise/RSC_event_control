@@ -1,12 +1,12 @@
 /**
  * ============================================================================
  * APP:     rsc_event_control (Weekend Race & Safety Control)
- * VERSION: v1.7.0 (Home Launchpad, Clean Club Naming, Admin Hub & Role-Assigned PINs)
+ * VERSION: v1.8.0 (Confirmed Open Events Handover Bridge, Named Stage 2 Leads & 3-Step Fleet Lifecycle)
  * UPDATED: 7 December 2026
- * DB:      rsc-events-database (Collections: rsc_event_raci, rsc_resources, rsc_duty_rosters, rsc_system_lists)
+ * DB:      rsc-events-database (Collections: rsc_event_raci, rsc_open_events, rsc_resources, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.7.0';
+const APP_VERSION = 'v1.8.0';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -51,6 +51,9 @@ import {
   Check,
   UserCheck,
   ArrowRight,
+  DownloadCloud,
+  Utensils,
+  Award,
 } from 'lucide-react';
 
 // --- DEFAULT ROLE-ASSIGNED PINS (SHARED WITH rsc_event_management) ---
@@ -139,6 +142,8 @@ const SEED_EVENTS_RACI = [
     coordinator: 'David Wilkins & Richard Johnson',
     ood: 'Archie Baker (OOD)',
     beachmaster: 'Dave Wilkins / Shore Lead',
+    leadCoxswain: 'Mark Henderson',
+    facilitiesPlanNote: 'East & West slipways; main galley supper confirmed.',
     isLargeOrWinterEvent: true,
     allocatedResourceIds: ['res-cb-1', 'res-ml-1', 'res-rib-1', 'res-rib-2', 'res-rib-3', 'res-galley', 'res-slipway'],
     tasks: [
@@ -159,6 +164,8 @@ const SEED_EVENTS_RACI = [
     coordinator: 'Archie Baker & Fiona Tylecote',
     ood: 'Archie Baker (OOD)',
     beachmaster: 'Mandatory (Mass One-Start Launch)',
+    leadCoxswain: 'Pauline Mercer',
+    facilitiesPlanNote: 'Clubhouse wet bar & galley open for afternoon recovery.',
     isLargeOrWinterEvent: true,
     allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-rib-4', 'res-racebox', 'res-slipway'],
     tasks: [
@@ -188,8 +195,9 @@ export default function App() {
   const [dutyCardStatus, setDutyCardStatus] = useState('loading');
   const [dutyNoteInput, setDutyNoteInput] = useState('');
 
-  // Firestore Live State
+  // Firestore Live State (Now Also Listens to Confirmed Events in rsc_open_events!)
   const [events, setEvents] = useState([]);
+  const [confirmedOpenEvents, setConfirmedOpenEvents] = useState([]);
   const [resources, setResources] = useState([]);
   const [dutyRosters, setDutyRosters] = useState([]);
   const [systemLists, setSystemLists] = useState(DEFAULT_SYSTEM_LISTS);
@@ -201,6 +209,7 @@ export default function App() {
   const [activeView, setActiveView] = useState('home'); // home | dashboard | resources | duties | guide | admin
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState('All Roles');
+  const [importToast, setImportToast] = useState('');
 
   // Duty Link Generator State
   const [copiedDutyId, setCopiedDutyId] = useState(null);
@@ -215,9 +224,16 @@ export default function App() {
   const [newTaskPhase, setNewTaskPhase] = useState(DEFAULT_SYSTEM_LISTS.phases[2]);
   const [newTaskRole, setNewTaskRole] = useState('Member Coordinator');
   const [editingLeaders, setEditingLeaders] = useState(false);
-  const [leaderForm, setLeaderForm] = useState({ coordinator: '', ood: '', beachmaster: '' });
+  const [leaderForm, setLeaderForm] = useState({
+    coordinator: '',
+    ood: '',
+    beachmaster: '',
+    leadCoxswain: '',
+    facilitiesPlanNote: '',
+  });
 
-  // Resource Readiness State
+  // Resource Readiness State (3-Step Fleet Lifecycle)
+  const [showAddAssetBar, setShowAddAssetBar] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [newResName, setNewResName] = useState('');
@@ -303,6 +319,7 @@ export default function App() {
     if (!user || (dutyParamId && dutyParamToken)) return;
 
     const raciRef = collection(db, 'rsc_event_raci');
+    const openEventsRef = collection(db, 'rsc_open_events');
     const resourcesRef = collection(db, 'rsc_resources');
     const dutiesRef = collection(db, 'rsc_duty_rosters');
     const listsDocRef = doc(db, 'rsc_system_lists', 'app2_master_lists');
@@ -326,6 +343,14 @@ export default function App() {
         setDbError(err.message || 'Unable to connect to Cloud Firestore');
       }
     );
+
+    // Live Bridge: Listen for Sailing Committee Confirmed events in App 1 (rsc_open_events)
+    const unsubOpenEvents = onSnapshot(openEventsRef, (snapshot) => {
+      const confirmed = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((ev) => ev.status === 'Confirmed');
+      setConfirmedOpenEvents(confirmed);
+    });
 
     const unsubResources = onSnapshot(resourcesRef, async (snapshot) => {
       if (snapshot.empty) {
@@ -355,6 +380,7 @@ export default function App() {
 
     return () => {
       unsubEvents();
+      unsubOpenEvents();
       unsubResources();
       unsubDuties();
       unsubLists();
@@ -389,6 +415,86 @@ export default function App() {
     sessionStorage.removeItem('rsc_assigned_role_ctrl');
     setEvents([]);
     setResources([]);
+  };
+
+  // --- IMPORT RATIFIED OPEN EVENT FROM APP 1 (CARRIES STAGE 2 LEADS & BOATS) ---
+  const unimportedConfirmedEvents = useMemo(() => {
+    const existingSourceIds = new Set(events.map((e) => e.sourceOpenEventId).filter(Boolean));
+    const existingNames = new Set(events.map((e) => (e.name || '').toLowerCase()));
+    return confirmedOpenEvents.filter(
+      (cev) =>
+        !existingSourceIds.has(cev.id) &&
+        !existingNames.has(`${cev.title} (${cev.proposedDates})`.toLowerCase()) &&
+        !existingNames.has((cev.title || '').toLowerCase())
+    );
+  }, [confirmedOpenEvents, events]);
+
+  const handleImportConfirmedOpenEvent = async (openEvt) => {
+    if (!can.editRaci) return;
+    const fa = openEvt.functionalAssignments || {};
+    const displayName = `${openEvt.title} (${openEvt.proposedDates})`;
+
+    const seededTasks = (systemLists.masterTaskTemplates || []).map((tpl, i) => ({
+      id: `t-${Date.now()}-${i}`,
+      phase: tpl.phase,
+      title: tpl.title,
+      R: tpl.R,
+      A: tpl.A,
+      C: tpl.C,
+      I: tpl.I,
+      status: i === 0 ? 'done' : 'todo',
+      blocker: '',
+    }));
+
+    const newPlan = {
+      sourceOpenEventId: openEvt.id,
+      name: displayName,
+      proposedDates: openEvt.proposedDates || 'TBC',
+      coordinator: openEvt.memberCoordinator || 'TBC',
+      ood: fa.assignedRoOrOod || 'TBC',
+      beachmaster: Number(openEvt.expectedBoats) >= 60 ? 'Mandatory (Large Fleet)' : 'Duty Beachmaster',
+      leadCoxswain: fa.leadCoxswain || 'TBC',
+      facilitiesPlanNote: fa.facilitiesPlanNote || '',
+      isLargeOrWinterEvent: Number(openEvt.expectedBoats) >= 60,
+      allocatedResourceIds: openEvt.allocatedResourceIds || ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
+      tasks: seededTasks,
+    };
+
+    const docRef = await addDoc(collection(db, 'rsc_event_raci'), newPlan);
+    setSelectedEventId(docRef.id);
+
+    // Also auto-seed Duty Check-In slots for the named RO/OOD and Lead Coxswain if present
+    if (fa.assignedRoOrOod && fa.assignedRoOrOod !== 'TBC') {
+      await addDoc(collection(db, 'rsc_duty_rosters'), {
+        date: openEvt.proposedDates || 'Upcoming Weekend',
+        session: openEvt.sessionSlot || 'All Day',
+        eventName: displayName,
+        dutyRole: 'Race Officer / OOD',
+        volunteerName: fa.assignedRoOrOod,
+        email: '',
+        dutyStatus: 'pending',
+        actionToken: Math.random().toString(36).substring(2, 10).toUpperCase(),
+        lastUpdatedNote: 'Auto-populated from Stage 2 Race Org sign-off',
+      });
+    }
+
+    if (fa.leadCoxswain && fa.leadCoxswain !== 'TBC') {
+      await addDoc(collection(db, 'rsc_duty_rosters'), {
+        date: openEvt.proposedDates || 'Upcoming Weekend',
+        session: openEvt.sessionSlot || 'All Day',
+        eventName: displayName,
+        dutyRole: 'Lead DW Coxswain',
+        volunteerName: fa.leadCoxswain,
+        email: '',
+        dutyStatus: 'pending',
+        actionToken: Math.random().toString(36).substring(2, 10).toUpperCase(),
+        lastUpdatedNote: 'Auto-populated from Stage 2 Coxswain sign-off',
+      });
+    }
+
+    setImportToast(`Imported "${displayName}" with Stage 2 leads & confirmed boats!`);
+    setTimeout(() => setImportToast(''), 4000);
+    setActiveView('dashboard');
   };
 
   const buildDutyActionUrl = (duty) => `${window.location.origin}${window.location.pathname}?duty=${encodeURIComponent(duty.id)}&token=${encodeURIComponent(duty.actionToken || 'RSC')}`;
@@ -430,6 +536,8 @@ export default function App() {
     return resources.filter((r) => ids.has(r.id));
   }, [currentEvent, resources]);
   const resourceWarnings = useMemo(() => eventAllocatedResources.filter((r) => r.status !== 'ready'), [eventAllocatedResources]);
+  const readyResourcesCount = useMemo(() => resources.filter((r) => r.status === 'ready').length, [resources]);
+  const unavailableResourcesCount = resources.length - readyResourcesCount;
 
   const stats = useMemo(() => {
     if (!currentEvent?.tasks) return { total: 0, done: 0, inProgress: 0, blocked: 0, pct: 0 };
@@ -468,6 +576,7 @@ export default function App() {
     const id = `res-${Date.now()}`;
     await setDoc(doc(db, 'rsc_resources', id), { id, name: newResName.trim(), category: newResCategory, status: 'ready', note: 'Ready for duty.', ownerRole: newResOwner });
     setNewResName('');
+    setShowAddAssetBar(false);
   };
 
   const handleDeleteResource = async (resourceId) => {
@@ -497,7 +606,13 @@ export default function App() {
 
   const handleSaveLeaders = async () => {
     if (!currentEvent || !can.editLeaders) return;
-    await updateDoc(doc(db, 'rsc_event_raci', currentEvent.id), { coordinator: leaderForm.coordinator, ood: leaderForm.ood, beachmaster: leaderForm.beachmaster });
+    await updateDoc(doc(db, 'rsc_event_raci', currentEvent.id), {
+      coordinator: leaderForm.coordinator,
+      ood: leaderForm.ood,
+      beachmaster: leaderForm.beachmaster,
+      leadCoxswain: leaderForm.leadCoxswain,
+      facilitiesPlanNote: leaderForm.facilitiesPlanNote,
+    });
     setEditingLeaders(false);
   };
 
@@ -512,6 +627,8 @@ export default function App() {
       coordinator: newEventCoord.trim() || 'TBC',
       ood: newEventOod.trim() || 'TBC',
       beachmaster: newEventBeachmaster.trim() || 'TBC',
+      leadCoxswain: 'TBC',
+      facilitiesPlanNote: '',
       isLargeOrWinterEvent: true,
       allocatedResourceIds: ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
       tasks: seededTasks,
@@ -705,7 +822,7 @@ export default function App() {
   }
 
   const navItems = [
-    { id: 'home', label: 'Home', icon: Home },
+    { id: 'home', label: 'Home', icon: Home, badge: unimportedConfirmedEvents.length || undefined },
     { id: 'dashboard', label: 'Weekend RACI & Tasks', icon: ClipboardCheck },
     { id: 'resources', label: 'Fleet & Site Readiness', icon: Anchor, badge: resourceWarnings.length || undefined },
     { id: 'duties', label: 'Duty Check-In Links', icon: Mail, badge: dutyRosters.length || undefined },
@@ -725,10 +842,10 @@ export default function App() {
     {
       id: 'resources',
       title: 'Fleet & Site Readiness',
-      desc: 'Live Bosun & Facilities Green / Amber / Red status board and boat assignments.',
+      desc: '3-Step Fleet Lifecycle: Set Up assets, maintain Green / Amber / Red status, and verify boat holds.',
       icon: Anchor,
       accent: 'text-emerald-400',
-      stat: resourceWarnings.length > 0 ? `${resourceWarnings.length} Asset Alerts` : 'All Assigned Green',
+      stat: resourceWarnings.length > 0 ? `${resourceWarnings.length} Asset Alerts` : `${readyResourcesCount}/${resources.length} Green`,
     },
     {
       id: 'duties',
@@ -785,7 +902,6 @@ export default function App() {
           </button>
 
           <div className="flex items-center gap-2">
-            {/* Locked Assigned Role Badge */}
             <div
               className="hidden md:flex items-center gap-1.5 bg-[#091426] border border-slate-700 rounded-xl px-3 py-1.5 text-xs"
               title={`Permissions: ${currentRoleInfo.badge}`}
@@ -864,6 +980,13 @@ export default function App() {
           </div>
         )}
 
+        {importToast && (
+          <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{importToast}</span>
+          </div>
+        )}
+
         {/* CREATE NEW EVENT DELIVERY PLAN FORM */}
         {showNewEventForm && can.editRaci && (
           <form onSubmit={handleCreateEventFromTemplate} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-5 space-y-4 shadow-xl">
@@ -883,7 +1006,9 @@ export default function App() {
           </form>
         )}
 
-        {/* HOME LAUNCHPAD */}
+        {/* =================================================================== */}
+        {/* HOME LAUNCHPAD + CONFIRMED OPEN EVENTS HANDOVER BRIDGE              */}
+        {/* =================================================================== */}
         {activeView === 'home' && (
           <div className="space-y-6">
             <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -914,6 +1039,50 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* LIVE SAILING COMMITTEE HANDOVER INBOX (FROM APP 1 STAGE 4) */}
+            {unimportedConfirmedEvents.length > 0 && (
+              <div className="bg-gradient-to-r from-emerald-950/50 to-[#0E1E36] border border-emerald-500/40 rounded-2xl p-5 shadow-xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                      <Award className="w-4 h-4" /> New Ratified Open Events Ready for Weekend Delivery
+                    </span>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Confirmed by the Full Sailing Committee in Open Events &amp; Fleet Planner — 1-click import carries over the named RO/OOD, Lead Coxswain, Facilities note, and locked boats.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {unimportedConfirmedEvents.map((cev) => {
+                    const fa = cev.functionalAssignments || {};
+                    return (
+                      <div key={cev.id} className="bg-[#091426] border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3 text-xs">
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-bold text-yellow-400 uppercase block">{cev.proposedDates} • {cev.expectedBoats} Boats</span>
+                          <h3 className="text-sm font-extrabold text-white">{cev.title}</h3>
+                          <p className="text-slate-400">
+                            Sponsor: <strong className="text-slate-200">{cev.memberCoordinator}</strong> • RO/OOD: <strong className="text-sky-300">{fa.assignedRoOrOod || 'TBC'}</strong> • Lead Cox: <strong className="text-emerald-300">{fa.leadCoxswain || 'TBC'}</strong>
+                          </p>
+                          {fa.facilitiesPlanNote && (
+                            <p className="text-amber-200/90 italic">Facilities: {fa.facilitiesPlanNote}</p>
+                          )}
+                        </div>
+                        <button
+                          disabled={!can.editRaci}
+                          onClick={() => handleImportConfirmedOpenEvent(cev)}
+                          className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shadow"
+                        >
+                          <DownloadCloud className="w-4 h-4" />
+                          Import into Weekend Control &amp; Seed Duty Links
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {launchpadCards.map((card) => {
@@ -950,65 +1119,99 @@ export default function App() {
           </div>
         )}
 
-        {/* LEADERSHIP STRIP */}
+        {/* =================================================================== */}
+        {/* LEADERSHIP STRIP (INCLUDES STAGE 2 NAMED COXSWAIN & FACILITIES PLAN) */}
+        {/* =================================================================== */}
         {activeView !== 'home' && currentEvent && (
           <div className="bg-[#0E1E36] rounded-2xl border border-slate-800 p-4 shadow-lg space-y-3">
             {editingLeaders && can.editLeaders ? (
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
-                <div>
-                  <label className="block text-slate-400 mb-1">Member Coordinator</label>
-                  <input value={leaderForm.coordinator} onChange={(e) => setLeaderForm({ ...leaderForm, coordinator: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Member Coordinator</label>
+                    <input value={leaderForm.coordinator} onChange={(e) => setLeaderForm({ ...leaderForm, coordinator: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Officer of the Day (OOD) / RO</label>
+                    <input value={leaderForm.ood} onChange={(e) => setLeaderForm({ ...leaderForm, ood: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Lead DW Coxswain</label>
+                    <input value={leaderForm.leadCoxswain} onChange={(e) => setLeaderForm({ ...leaderForm, leadCoxswain: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Beachmaster</label>
+                    <input value={leaderForm.beachmaster} onChange={(e) => setLeaderForm({ ...leaderForm, beachmaster: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Officer of the Day (OOD)</label>
-                  <input value={leaderForm.ood} onChange={(e) => setLeaderForm({ ...leaderForm, ood: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">Beachmaster</label>
-                  <input value={leaderForm.beachmaster} onChange={(e) => setLeaderForm({ ...leaderForm, beachmaster: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={handleSaveLeaders} className="flex-1 py-2 px-3 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center justify-center gap-1"><Save className="w-3.5 h-3.5" /> Save</button>
-                  <button onClick={() => setEditingLeaders(false)} className="py-2 px-3 rounded-lg bg-slate-800 text-slate-300 font-semibold">Cancel</button>
+                <div className="flex flex-col sm:flex-row gap-2 items-end">
+                  <div className="flex-1 w-full">
+                    <label className="block text-slate-400 mb-1">Facilities &amp; Galley Plan Note</label>
+                    <input value={leaderForm.facilitiesPlanNote} onChange={(e) => setLeaderForm({ ...leaderForm, facilitiesPlanNote: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={handleSaveLeaders} className="py-2 px-4 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1"><Save className="w-3.5 h-3.5" /> Save</button>
+                    <button onClick={() => setEditingLeaders(false)} className="py-2 px-3 rounded-lg bg-slate-800 text-slate-300 font-semibold">Cancel</button>
+                  </div>
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs items-center">
-                <div>
-                  <span className="text-slate-400 block uppercase font-semibold">Member Coordinator</span>
-                  <span className="text-sm font-bold text-white">{currentEvent.coordinator}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block uppercase font-semibold">Officer of the Day (OOD)</span>
-                  <span className="text-sm font-bold text-sky-400 flex items-center gap-1"><ShieldCheck className="w-4 h-4" /> {currentEvent.ood}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block uppercase font-semibold">Beachmaster (Slipway Control)</span>
-                  <span className="text-sm font-bold text-amber-300 flex items-center gap-1"><Waves className="w-4 h-4 text-amber-400" /> {currentEvent.beachmaster}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex-1">
-                    <span className="text-slate-400 block uppercase font-semibold">Event Readiness ({stats.done}/{stats.total})</span>
-                    <div className="flex items-center gap-2 mt-1">
-                      <div className="flex-1 bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                        <div className="bg-emerald-500 h-2.5 transition-all" style={{ width: `${stats.pct}%` }} />
-                      </div>
-                      <span className="text-sm font-extrabold text-emerald-400">{stats.pct}%</span>
-                    </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-xs items-center">
+                  <div>
+                    <span className="text-slate-400 block uppercase font-semibold">Member Coordinator</span>
+                    <span className="text-sm font-bold text-white">{currentEvent.coordinator}</span>
                   </div>
-                  {can.editLeaders && (
-                    <button
-                      onClick={() => {
-                        setLeaderForm({ coordinator: currentEvent.coordinator || '', ood: currentEvent.ood || '', beachmaster: currentEvent.beachmaster || '' });
-                        setEditingLeaders(true);
-                      }}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                  )}
+                  <div>
+                    <span className="text-slate-400 block uppercase font-semibold">Officer of the Day / RO</span>
+                    <span className="text-sm font-bold text-sky-400 flex items-center gap-1"><ShieldCheck className="w-4 h-4 shrink-0" /> {currentEvent.ood}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block uppercase font-semibold">Lead DW Coxswain</span>
+                    <span className="text-sm font-bold text-emerald-400 flex items-center gap-1"><LifeBuoy className="w-4 h-4 shrink-0" /> {currentEvent.leadCoxswain || 'TBC'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block uppercase font-semibold">Beachmaster</span>
+                    <span className="text-sm font-bold text-amber-300 flex items-center gap-1"><Waves className="w-4 h-4 text-amber-400 shrink-0" /> {currentEvent.beachmaster}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex-1">
+                      <span className="text-slate-400 block uppercase font-semibold">Readiness ({stats.done}/{stats.total})</span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <div className="flex-1 bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                          <div className="bg-emerald-500 h-2.5 transition-all" style={{ width: `${stats.pct}%` }} />
+                        </div>
+                        <span className="text-sm font-extrabold text-emerald-400">{stats.pct}%</span>
+                      </div>
+                    </div>
+                    {can.editLeaders && (
+                      <button
+                        onClick={() => {
+                          setLeaderForm({
+                            coordinator: currentEvent.coordinator || '',
+                            ood: currentEvent.ood || '',
+                            beachmaster: currentEvent.beachmaster || '',
+                            leadCoxswain: currentEvent.leadCoxswain || '',
+                            facilitiesPlanNote: currentEvent.facilitiesPlanNote || '',
+                          });
+                          setEditingLeaders(true);
+                        }}
+                        className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400"
+                        title="Edit Event Command Team"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+
+                {currentEvent.facilitiesPlanNote && (
+                  <div className="px-3 py-2 rounded-xl bg-[#091426] border border-slate-800/90 text-xs text-amber-200 flex items-center gap-2">
+                    <Utensils className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span><strong>Facilities &amp; Galley Handover Plan:</strong> {currentEvent.facilitiesPlanNote}</span>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1038,7 +1241,9 @@ export default function App() {
           </div>
         )}
 
-        {/* WEEKEND RACI & TASKS */}
+        {/* =================================================================== */}
+        {/* WEEKEND RACI & TASKS                                                */}
+        {/* =================================================================== */}
         {activeView === 'dashboard' && currentEvent && (
           <div className="space-y-4">
             <div className="bg-[#0E1E36] p-4 rounded-2xl border border-slate-800 shadow-lg space-y-3">
@@ -1138,7 +1343,9 @@ export default function App() {
           </div>
         )}
 
-        {/* FLEET & SITE READINESS */}
+        {/* =================================================================== */}
+        {/* FLEET & SITE READINESS (WITH 3-STEP FLEET LIFECYCLE GUIDED STRIP)    */}
+        {/* =================================================================== */}
         {activeView === 'resources' && (
           <div className="space-y-5">
             <div>
@@ -1147,6 +1354,65 @@ export default function App() {
                 Live Green / Amber / Red status board synced with Open Events &amp; Fleet Planner.
               </p>
             </div>
+
+            {/* 3-STEP FLEET LIFECYCLE GUIDED STRIP (MATCHES v1.8.0 APP 1) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAddAssetBar(!showAddAssetBar)}
+                className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-xl p-3.5 text-left flex items-center justify-between gap-3 transition"
+              >
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-yellow-400 block">
+                    Step 1 • Set Up Fleet &amp; Spaces
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {resources.length} Club Assets Registered {can.editFleet ? '(+ Add Asset)' : ''}
+                  </span>
+                </div>
+                <Plus className="w-4 h-4 text-yellow-400 shrink-0" />
+              </button>
+
+              <div className="bg-[#0E1E36] border border-emerald-500/40 rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">
+                    Step 2 • Maintain Live Readiness (Active)
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {readyResourcesCount} Green • {unavailableResourcesCount} Amber/Red
+                  </span>
+                </div>
+                <Wrench className="w-4 h-4 text-emerald-400 shrink-0" />
+              </div>
+
+              <div className="bg-[#0E1E36] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-400 block">
+                    Step 3 • Event Boat Allocations
+                  </span>
+                  <span className="text-xs font-bold text-white mt-0.5 block">
+                    {eventAllocatedResources.length} Assets Held for Active Event
+                  </span>
+                </div>
+                <Anchor className="w-4 h-4 text-sky-400 shrink-0" />
+              </div>
+            </div>
+
+            {showAddAssetBar && can.editFleet && (
+              <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs shadow-lg">
+                <span className="font-bold text-yellow-400 whitespace-nowrap">+ Add Club Asset / Space:</span>
+                <input required placeholder="Asset name (e.g. Safety RIB 5, Training Room)" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                  <option value="On-Water Fleet">On-Water Fleet</option>
+                  <option value="Club Training Fleet">Club Training Fleet</option>
+                  <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
+                </select>
+                <select value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                  {(systemLists.roles || []).map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+                <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold">Save Asset</button>
+              </form>
+            )}
 
             {resourceWarnings.length > 0 && (
               <div className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs space-y-1">
@@ -1210,26 +1476,12 @@ export default function App() {
                 );
               })}
             </div>
-
-            {can.editFleet && (
-              <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs">
-                <span className="font-bold text-yellow-400 whitespace-nowrap">+ Add Club Asset / Space:</span>
-                <input required placeholder="Asset name (e.g. Safety RIB 5, Training Room)" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
-                  <option value="On-Water Fleet">On-Water Fleet</option>
-                  <option value="Club Training Fleet">Club Training Fleet</option>
-                  <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
-                </select>
-                <select value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
-                  {(systemLists.roles || []).map((r) => <option key={r} value={r}>{r}</option>)}
-                </select>
-                <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold">Add Resource</button>
-              </form>
-            )}
           </div>
         )}
 
-        {/* DUTY CHECK-IN LINKS */}
+        {/* =================================================================== */}
+        {/* DUTY CHECK-IN LINKS                                                 */}
+        {/* =================================================================== */}
         {activeView === 'duties' && (
           <div className="space-y-6">
             <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-yellow-400/30 rounded-2xl p-5 shadow-lg">
@@ -1302,7 +1554,9 @@ export default function App() {
           </div>
         )}
 
-        {/* OOD & SAFETY PACK */}
+        {/* =================================================================== */}
+        {/* OOD & SAFETY PACK                                                   */}
+        {/* =================================================================== */}
         {activeView === 'guide' && (
           <div className="space-y-5">
             <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-yellow-400/30 rounded-2xl p-5 shadow-lg grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -1357,7 +1611,9 @@ export default function App() {
           </div>
         )}
 
-        {/* TEMPLATES & LISTS ADMIN */}
+        {/* =================================================================== */}
+        {/* TEMPLATES & LISTS ADMIN                                             */}
+        {/* =================================================================== */}
         {activeView === 'admin' && (
           <div className="space-y-6">
             <div>
