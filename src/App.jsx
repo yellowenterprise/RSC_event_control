@@ -1,12 +1,12 @@
 /**
  * ============================================================================
- * APP:     rsc_event_control (Weekend Race & Safety Control)
- * VERSION: v1.8.0 (Confirmed Open Events Handover Bridge, Named Stage 2 Leads & 3-Step Fleet Lifecycle)
- * UPDATED: 7 December 2026
+ * APP:     rsc_event_control — LEPT (Race & Safety Control)
+ * VERSION: v2.0.0 (Hard Pre-Event Official Readiness Blockers, Beachmaster Handover & iPhone Safari Lock)
+ * UPDATED: 8 December 2026
  * DB:      rsc-events-database (Collections: rsc_event_raci, rsc_open_events, rsc_resources, rsc_duty_rosters, rsc_system_lists)
  * ============================================================================
  */
-const APP_VERSION = 'v1.8.0';
+const APP_VERSION = 'v2.0.0';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -56,9 +56,9 @@ import {
   Award,
 } from 'lucide-react';
 
-// --- DEFAULT ROLE-ASSIGNED PINS (SHARED WITH rsc_event_management) ---
+// --- DEFAULT ROLE-ASSIGNED PINS (SHARED WITH LEPT PLANNER) ---
 const DEFAULT_ROLE_PINS = [
-  { roleId: 'admin', label: 'Club Office / Admin (Kirsty)', badge: 'Full Control', pin: 'RSC-OFFICE' },
+  { roleId: 'admin', label: 'Club Office / Admin', badge: 'Full Control', pin: 'RSC-OFFICE' },
   { roleId: 'ood', label: 'Officer of the Day (OOD) / Coordinator', badge: 'RACI + Assignments', pin: 'RSC-OOD' },
   { roleId: 'open-team', label: 'Open Events Subcommittee', badge: 'RACI + Fleet View', pin: 'RSC-OPEN' },
   { roleId: 'race-org', label: 'Race Officials (RJ)', badge: 'Rules & Pre-Event Checklist', pin: 'RSC-RACE' },
@@ -67,6 +67,11 @@ const DEFAULT_ROLE_PINS = [
   { roleId: 'committee', label: 'Full Sailing Committee', badge: 'Read-Only Oversight', pin: 'RSC-SC' },
   { roleId: 'observer', label: 'Committee / Member Observer', badge: 'Read-Only View', pin: 'RSC2027' },
 ];
+
+function isOfficialUnassigned(val) {
+  const s = (val || '').trim().toLowerCase();
+  return !s || s === 'tbc' || s.startsWith('tbc');
+}
 
 // --- BRAND EMBLEM: RUTLAND SAILING CLUB BURGEE ---
 function RscFlagEmblem({ className = 'w-11 h-11' }) {
@@ -127,10 +132,10 @@ const DEFAULT_SYSTEM_LISTS = {
     { id: 'tpl-8', phase: '6. Close-Out & Wash-Up', title: 'End-of-cover water sweep, incident/near-miss log & P&L actuals handover', R: 'Member Coordinator', A: 'Open Events (DW)', C: 'Club Office (Rutland 1)', I: 'Officer of the Day (OOD)' },
   ],
   coordinatorPack: [
-    { id: 'cp-1', step: 'Step 1: Governance Handover (No Recurring Roll-Overs)', detail: 'Delivery begins once the Full Sailing Committee confirms calendar dates in Open Events & Fleet Planner and a named RSC Member Coordinator is assigned.' },
+    { id: 'cp-1', step: 'Step 1: Governance Handover (No Recurring Roll-Overs)', detail: 'Delivery begins once the Full Sailing Committee confirms calendar dates in LEPT Planner and a named RSC Member Coordinator is assigned.' },
     { id: 'cp-2', step: 'Step 2: Rules Review & Critical Path (T-6m / T-1m / T-2w)', detail: 'Sync entry limits, campervan spaces, and critical path milestones with the Club Office (Rutland 1): 6-month NoR review, 1-month SI review, 2-week final Rules Review, and 7-day Galley meal cut-off.' },
     { id: 'cp-3', step: 'Step 3: Resources & RJ Pre-Event Checklist', detail: 'Coordinate with Open Events (DW) and the Head Coxswain on RIB allocation and complete Richard Johnson’s (RJ) Pre-Event Checklist.' },
-    { id: 'cp-4', step: 'Step 4: Weekend Command (OOD & Mandatory Beachmaster)', detail: 'Confirm the Officer of the Day (OOD) for overall site responsibility and appoint a dedicated Beachmaster for large, winter, or low-water events so ordinary members retain slipway/pontoon access.' },
+    { id: 'cp-4', step: 'Step 4: Weekend Command (OOD, Lead Coxswain & Mandatory Beachmaster)', detail: 'Confirm named Officer of the Day (OOD), Lead DW Coxswain, and dedicated Beachmaster (mandatory for 60+ boats, winter, or low-water events) before the event goes live.' },
     { id: 'cp-5', step: 'Policy Guardrail: Safety on the Water (v22.1) & Safeguarding', detail: 'VHF Net: Ch 37 / M1 / P1 (Rutland 1). Coxswains provide a safety facility (NOT rescue cover). Buoyancy aids are compulsory on water and pontoons. All juniors aged 15 and under must be accompanied on site and afloat by a parent/guardian. Club Welfare Officers: welfare@rutlandsailingclub.co.uk | Office: 01780 720 292.' },
   ],
 };
@@ -141,7 +146,8 @@ const SEED_EVENTS_RACI = [
     name: 'Rutland Catamaran Open (17–18 Apr 2027)',
     coordinator: 'David Wilkins & Richard Johnson',
     ood: 'Archie Baker (OOD)',
-    beachmaster: 'Dave Wilkins / Shore Lead',
+    beachmasterRequired: true,
+    beachmaster: 'Dave Wilkins',
     leadCoxswain: 'Mark Henderson',
     facilitiesPlanNote: 'East & West slipways; main galley supper confirmed.',
     isLargeOrWinterEvent: true,
@@ -163,7 +169,8 @@ const SEED_EVENTS_RACI = [
     name: 'Club One-Start Around-the-Lake Race (26–27 Jun 2027)',
     coordinator: 'Archie Baker & Fiona Tylecote',
     ood: 'Archie Baker (OOD)',
-    beachmaster: 'Mandatory (Mass One-Start Launch)',
+    beachmasterRequired: true,
+    beachmaster: 'TBC',
     leadCoxswain: 'Pauline Mercer',
     facilitiesPlanNote: 'Clubhouse wet bar & galley open for afternoon recovery.',
     isLargeOrWinterEvent: true,
@@ -195,7 +202,7 @@ export default function App() {
   const [dutyCardStatus, setDutyCardStatus] = useState('loading');
   const [dutyNoteInput, setDutyNoteInput] = useState('');
 
-  // Firestore Live State (Now Also Listens to Confirmed Events in rsc_open_events!)
+  // Firestore Live State
   const [events, setEvents] = useState([]);
   const [confirmedOpenEvents, setConfirmedOpenEvents] = useState([]);
   const [resources, setResources] = useState([]);
@@ -204,7 +211,7 @@ export default function App() {
   const [dbStatus, setDbStatus] = useState('connecting');
   const [dbError, setDbError] = useState('');
 
-  // Navigation State — Starts on Calm 'home' Launchpad
+  // Navigation State
   const [selectedEventId, setSelectedEventId] = useState('');
   const [activeView, setActiveView] = useState('home'); // home | dashboard | resources | duties | guide | admin
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -227,12 +234,13 @@ export default function App() {
   const [leaderForm, setLeaderForm] = useState({
     coordinator: '',
     ood: '',
+    beachmasterRequired: false,
     beachmaster: '',
     leadCoxswain: '',
     facilitiesPlanNote: '',
   });
 
-  // Resource Readiness State (3-Step Fleet Lifecycle)
+  // Resource Readiness State
   const [showAddAssetBar, setShowAddAssetBar] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -265,7 +273,7 @@ export default function App() {
     const isAdmin = activeRole === 'admin';
     return {
       editRaci: isAdmin || activeRole === 'ood' || activeRole === 'race-org' || activeRole === 'coxswains' || activeRole === 'facilities' || activeRole === 'open-team',
-      editLeaders: isAdmin || activeRole === 'ood' || activeRole === 'open-team',
+      editLeaders: isAdmin || activeRole === 'ood' || activeRole === 'open-team' || activeRole === 'race-org' || activeRole === 'coxswains',
       editFleet: isAdmin || activeRole === 'coxswains' || activeRole === 'ood',
       editFacilities: isAdmin || activeRole === 'facilities' || activeRole === 'ood',
       manageDuties: isAdmin || activeRole === 'ood' || activeRole === 'coxswains',
@@ -344,7 +352,6 @@ export default function App() {
       }
     );
 
-    // Live Bridge: Listen for Sailing Committee Confirmed events in App 1 (rsc_open_events)
     const unsubOpenEvents = onSnapshot(openEventsRef, (snapshot) => {
       const confirmed = snapshot.docs
         .map((d) => ({ id: d.id, ...d.data() }))
@@ -417,7 +424,7 @@ export default function App() {
     setResources([]);
   };
 
-  // --- IMPORT RATIFIED OPEN EVENT FROM APP 1 (CARRIES STAGE 2 LEADS & BOATS) ---
+  // --- IMPORT RATIFIED OPEN EVENT FROM LEPT PLANNER ---
   const unimportedConfirmedEvents = useMemo(() => {
     const existingSourceIds = new Set(events.map((e) => e.sourceOpenEventId).filter(Boolean));
     const existingNames = new Set(events.map((e) => (e.name || '').toLowerCase()));
@@ -433,6 +440,7 @@ export default function App() {
     if (!can.editRaci) return;
     const fa = openEvt.functionalAssignments || {};
     const displayName = `${openEvt.title} (${openEvt.proposedDates})`;
+    const bmRequired = typeof fa.beachmasterRequired === 'boolean' ? fa.beachmasterRequired : Number(openEvt.expectedBoats) >= 60;
 
     const seededTasks = (systemLists.masterTaskTemplates || []).map((tpl, i) => ({
       id: `t-${Date.now()}-${i}`,
@@ -452,10 +460,11 @@ export default function App() {
       proposedDates: openEvt.proposedDates || 'TBC',
       coordinator: openEvt.memberCoordinator || 'TBC',
       ood: fa.assignedRoOrOod || 'TBC',
-      beachmaster: Number(openEvt.expectedBoats) >= 60 ? 'Mandatory (Large Fleet)' : 'Duty Beachmaster',
+      beachmasterRequired: bmRequired,
+      beachmaster: bmRequired ? (fa.assignedBeachmaster || 'TBC') : 'Not Required',
       leadCoxswain: fa.leadCoxswain || 'TBC',
       facilitiesPlanNote: fa.facilitiesPlanNote || '',
-      isLargeOrWinterEvent: Number(openEvt.expectedBoats) >= 60,
+      isLargeOrWinterEvent: bmRequired,
       allocatedResourceIds: openEvt.allocatedResourceIds || ['res-cb-1', 'res-rib-1', 'res-rib-2', 'res-slipway'],
       tasks: seededTasks,
     };
@@ -463,8 +472,7 @@ export default function App() {
     const docRef = await addDoc(collection(db, 'rsc_event_raci'), newPlan);
     setSelectedEventId(docRef.id);
 
-    // Also auto-seed Duty Check-In slots for the named RO/OOD and Lead Coxswain if present
-    if (fa.assignedRoOrOod && fa.assignedRoOrOod !== 'TBC') {
+    if (!isOfficialUnassigned(fa.assignedRoOrOod)) {
       await addDoc(collection(db, 'rsc_duty_rosters'), {
         date: openEvt.proposedDates || 'Upcoming Weekend',
         session: openEvt.sessionSlot || 'All Day',
@@ -478,7 +486,7 @@ export default function App() {
       });
     }
 
-    if (fa.leadCoxswain && fa.leadCoxswain !== 'TBC') {
+    if (!isOfficialUnassigned(fa.leadCoxswain)) {
       await addDoc(collection(db, 'rsc_duty_rosters'), {
         date: openEvt.proposedDates || 'Upcoming Weekend',
         session: openEvt.sessionSlot || 'All Day',
@@ -492,7 +500,7 @@ export default function App() {
       });
     }
 
-    setImportToast(`Imported "${displayName}" with Stage 2 leads & confirmed boats!`);
+    setImportToast(`Imported "${displayName}" into LEPT Race & Safety Control!`);
     setTimeout(() => setImportToast(''), 4000);
     setActiveView('dashboard');
   };
@@ -539,15 +547,28 @@ export default function App() {
   const readyResourcesCount = useMemo(() => resources.filter((r) => r.status === 'ready').length, [resources]);
   const unavailableResourcesCount = resources.length - readyResourcesCount;
 
+  // --- HARD PRE-EVENT OFFICIAL READINESS HURDLES ---
+  const missingOfficials = useMemo(() => {
+    if (!currentEvent) return [];
+    const missing = [];
+    if (isOfficialUnassigned(currentEvent.ood)) missing.push('Officer of the Day (OOD / RO)');
+    if (isOfficialUnassigned(currentEvent.leadCoxswain)) missing.push('Lead DW Coxswain');
+    const bmReq = typeof currentEvent.beachmasterRequired === 'boolean' ? currentEvent.beachmasterRequired : Boolean(currentEvent.isLargeOrWinterEvent);
+    if (bmReq && isOfficialUnassigned(currentEvent.beachmaster)) missing.push('Beachmaster (Mandatory Hurdle)');
+    return missing;
+  }, [currentEvent]);
+
   const stats = useMemo(() => {
     if (!currentEvent?.tasks) return { total: 0, done: 0, inProgress: 0, blocked: 0, pct: 0 };
     const total = currentEvent.tasks.length;
     const done = currentEvent.tasks.filter((t) => t.status === 'done').length;
     const inProgress = currentEvent.tasks.filter((t) => t.status === 'in-progress').length;
     const blocked = currentEvent.tasks.filter((t) => t.blocker && t.status !== 'done').length;
-    const pct = total === 0 ? 0 : Math.round((done / total) * 100);
+    // Cap readiness at 90% if mandatory race-day officials are still TBC
+    const rawPct = total === 0 ? 0 : Math.round((done / total) * 100);
+    const pct = missingOfficials.length > 0 ? Math.min(rawPct, 90) : rawPct;
     return { total, done, inProgress, blocked, pct };
-  }, [currentEvent]);
+  }, [currentEvent, missingOfficials]);
 
   const canEditResource = (res) => (res.category === 'Ashore & Facilities' ? can.editFacilities : can.editFleet);
 
@@ -607,10 +628,11 @@ export default function App() {
   const handleSaveLeaders = async () => {
     if (!currentEvent || !can.editLeaders) return;
     await updateDoc(doc(db, 'rsc_event_raci', currentEvent.id), {
-      coordinator: leaderForm.coordinator,
-      ood: leaderForm.ood,
-      beachmaster: leaderForm.beachmaster,
-      leadCoxswain: leaderForm.leadCoxswain,
+      coordinator: leaderForm.coordinator.trim() || 'TBC',
+      ood: leaderForm.ood.trim() || 'TBC',
+      beachmasterRequired: Boolean(leaderForm.beachmasterRequired),
+      beachmaster: leaderForm.beachmasterRequired ? (leaderForm.beachmaster.trim() || 'TBC') : 'Not Required',
+      leadCoxswain: leaderForm.leadCoxswain.trim() || 'TBC',
       facilitiesPlanNote: leaderForm.facilitiesPlanNote,
     });
     setEditingLeaders(false);
@@ -626,6 +648,7 @@ export default function App() {
       name: newEventName.trim(),
       coordinator: newEventCoord.trim() || 'TBC',
       ood: newEventOod.trim() || 'TBC',
+      beachmasterRequired: true,
       beachmaster: newEventBeachmaster.trim() || 'TBC',
       leadCoxswain: 'TBC',
       facilitiesPlanNote: '',
@@ -703,13 +726,13 @@ export default function App() {
   // ===========================================================================
   if (dutyParamId && dutyParamToken) {
     return (
-      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4 overflow-x-hidden">
         <div className="max-w-md w-full bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-6 shadow-2xl space-y-5">
           <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
             <RscFlagEmblem className="w-12 h-11" />
             <div>
               <h1 className="text-lg font-extrabold text-yellow-400">Rutland Sailing Club</h1>
-              <p className="text-xs text-slate-300">Weekend Duty Check-In</p>
+              <p className="text-xs text-slate-300">LEPT • Weekend Duty Check-In</p>
             </div>
           </div>
 
@@ -746,7 +769,7 @@ export default function App() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Quick Note for OOD / Bosun (Optional)</label>
-                <input placeholder="e.g. On site 08:15, RIB 1 fuelled & ready" value={dutyNoteInput} onChange={(e) => setDutyNoteInput(e.target.value)} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+                <input placeholder="e.g. On site 08:15, RIB 1 fuelled & ready" value={dutyNoteInput} onChange={(e) => setDutyNoteInput(e.target.value)} className="w-full bg-[#091426] border border-slate-700 rounded-xl px-3 py-2 text-base sm:text-xs text-white" />
               </div>
 
               <div className="grid grid-cols-1 gap-2">
@@ -774,13 +797,13 @@ export default function App() {
   // --- ROLE-ASSIGNED PIN LOGIN GATE ---
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#07111F] text-slate-100 flex items-center justify-center p-4 overflow-x-hidden">
         <div className="max-w-md w-full bg-[#0E1E36] border border-yellow-400/30 rounded-2xl p-6 shadow-2xl space-y-5">
           <div className="flex items-center gap-3">
             <RscFlagEmblem className="w-12 h-11" />
             <div>
               <h1 className="text-lg font-extrabold text-yellow-400">Rutland Sailing Club</h1>
-              <p className="text-xs text-slate-300">Weekend Race &amp; Safety Control</p>
+              <p className="text-xs text-slate-300">LEPT — Race &amp; Safety Control</p>
             </div>
           </div>
 
@@ -805,7 +828,7 @@ export default function App() {
                   placeholder="Enter your role PIN"
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
-                  className="w-full bg-[#091426] border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-white text-sm tracking-widest"
+                  className="w-full bg-[#091426] border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-white text-base sm:text-sm tracking-widest"
                 />
               </div>
             </div>
@@ -813,7 +836,7 @@ export default function App() {
             {pinError && <p className="text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg p-2.5">{pinError}</p>}
 
             <button type="submit" className="w-full py-2.5 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-sm shadow-lg">
-              Sign In to Race &amp; Safety Control
+              Sign In to LEPT Control
             </button>
           </form>
         </div>
@@ -823,7 +846,7 @@ export default function App() {
 
   const navItems = [
     { id: 'home', label: 'Home', icon: Home, badge: unimportedConfirmedEvents.length || undefined },
-    { id: 'dashboard', label: 'Weekend RACI & Tasks', icon: ClipboardCheck },
+    { id: 'dashboard', label: 'Weekend RACI & Tasks', icon: ClipboardCheck, badge: missingOfficials.length || undefined },
     { id: 'resources', label: 'Fleet & Site Readiness', icon: Anchor, badge: resourceWarnings.length || undefined },
     { id: 'duties', label: 'Duty Check-In Links', icon: Mail, badge: dutyRosters.length || undefined },
     { id: 'guide', label: 'OOD & Safety Pack', icon: BookOpen },
@@ -834,10 +857,10 @@ export default function App() {
     {
       id: 'dashboard',
       title: 'Weekend RACI & Tasks',
-      desc: 'Track pre-event milestones, OOD & Beachmaster actions, and role-filtered deliverables.',
+      desc: 'Track pre-event milestones, named OOD/Coxswain/Beachmaster hurdles, and role-filtered deliverables.',
       icon: ClipboardCheck,
       accent: 'text-sky-400',
-      stat: `${stats.pct}% Event Ready`,
+      stat: missingOfficials.length > 0 ? `${missingOfficials.length} Official Hurdles` : `${stats.pct}% Event Ready`,
     },
     {
       id: 'resources',
@@ -880,28 +903,28 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16">
+    <div className="min-h-screen bg-[#07111F] text-slate-100 font-sans pb-16 overflow-x-hidden">
       {/* HEADER */}
       <header className="sticky top-0 z-40 bg-[#0B192C]/95 backdrop-blur border-b border-slate-800 shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <button onClick={() => setActiveView('home')} className="flex items-center gap-3 text-left group">
-            <RscFlagEmblem className="w-12 h-11" />
-            <div>
+        <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+          <button onClick={() => setActiveView('home')} className="flex items-center gap-3 text-left group min-w-0">
+            <RscFlagEmblem className="w-11 h-10" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-yellow-400 group-hover:text-yellow-300">
+                <h1 className="text-base sm:text-xl font-extrabold tracking-tight text-yellow-400 group-hover:text-yellow-300 truncate">
                   Rutland Sailing Club
                 </h1>
-                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30">
+                <span className="hidden sm:inline-block text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-yellow-400/15 text-yellow-300 border border-yellow-400/30 shrink-0">
                   {APP_VERSION}
                 </span>
               </div>
-              <p className="text-xs sm:text-sm font-medium text-yellow-200/90">
-                Weekend Race &amp; Safety Control
+              <p className="text-xs sm:text-sm font-medium text-yellow-200/90 truncate">
+                LEPT — Race &amp; Safety Control
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <div
               className="hidden md:flex items-center gap-1.5 bg-[#091426] border border-slate-700 rounded-xl px-3 py-1.5 text-xs"
               title={`Permissions: ${currentRoleInfo.badge}`}
@@ -927,7 +950,7 @@ export default function App() {
 
         {/* NAVIGATION BAR */}
         <nav className={`bg-[#091526] border-t border-slate-800/80 ${mobileMenuOpen ? 'block' : 'hidden md:block'}`}>
-          <div className="max-w-7xl mx-auto px-4 py-1.5 flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 py-1.5 flex flex-col md:flex-row md:items-center justify-between gap-2">
             <div className="flex flex-col md:flex-row md:items-center gap-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -952,15 +975,14 @@ export default function App() {
               })}
             </div>
 
-            {/* Active Event Switcher */}
             <div className="flex items-center gap-2 pb-1.5 md:pb-0">
-              <select value={currentEvent?.id || ''} onChange={(e) => setSelectedEventId(e.target.value)} className="bg-[#0E1E36] text-white border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-semibold max-w-[250px]">
+              <select value={currentEvent?.id || ''} onChange={(e) => setSelectedEventId(e.target.value)} className="bg-[#0E1E36] text-white border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs font-semibold max-w-[260px]">
                 {events.map((ev) => (
                   <option key={ev.id} value={ev.id}>{ev.name}</option>
                 ))}
               </select>
               {can.editRaci && (
-                <button onClick={() => setShowNewEventForm(!showNewEventForm)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400 border border-slate-700 text-xs font-bold flex items-center gap-1">
+                <button onClick={() => setShowNewEventForm(!showNewEventForm)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-yellow-400 border border-slate-700 text-xs font-bold flex items-center gap-1 shrink-0">
                   <Plus className="w-3.5 h-3.5" /> New Plan
                 </button>
               )}
@@ -969,7 +991,7 @@ export default function App() {
         </nav>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 mt-6 space-y-6">
+      <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 mt-5 space-y-5">
         {dbStatus === 'error' && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-sm flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
@@ -995,10 +1017,10 @@ export default function App() {
               <button type="button" onClick={() => setShowNewEventForm(false)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <input required placeholder="Event Name & Dates" value={newEventName} onChange={(e) => setNewEventName(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-              <input placeholder="Member Coordinator" value={newEventCoord} onChange={(e) => setNewEventCoord(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-              <input placeholder="Officer of the Day (OOD)" value={newEventOod} onChange={(e) => setNewEventOod(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-              <input placeholder="Beachmaster" value={newEventBeachmaster} onChange={(e) => setNewEventBeachmaster(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+              <input required placeholder="Event Name & Dates" value={newEventName} onChange={(e) => setNewEventName(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+              <input placeholder="Member Coordinator" value={newEventCoord} onChange={(e) => setNewEventCoord(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+              <input placeholder="Officer of the Day (OOD)" value={newEventOod} onChange={(e) => setNewEventOod(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+              <input placeholder="Beachmaster" value={newEventBeachmaster} onChange={(e) => setNewEventBeachmaster(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
             </div>
             <button type="submit" className="px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold text-xs">
               Create Delivery Plan ({systemLists.masterTaskTemplates?.length || 0} Tasks)
@@ -1010,53 +1032,51 @@ export default function App() {
         {/* HOME LAUNCHPAD + CONFIRMED OPEN EVENTS HANDOVER BRIDGE              */}
         {/* =================================================================== */}
         {activeView === 'home' && (
-          <div className="space-y-6">
-            <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
+          <div className="space-y-5">
+            <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-slate-800 rounded-2xl p-5 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
                 <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">
                   Signed In • {currentRoleInfo.label}
                 </span>
-                <h2 className="text-2xl font-extrabold text-white">
-                  Weekend Race &amp; Safety Control
+                <h2 className="text-xl sm:text-2xl font-extrabold text-white">
+                  LEPT — Weekend Race &amp; Safety Control
                 </h2>
-                <p className="text-sm text-slate-300">
+                <p className="text-xs sm:text-sm text-slate-300">
                   Active Event: <strong className="text-yellow-300">{currentEvent?.name}</strong> • Scope: <strong className="text-emerald-300">{currentRoleInfo.badge}</strong>.
                 </p>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 text-center shrink-0">
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-emerald-400 block">{stats.pct}%</span>
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-emerald-400 block">{stats.pct}%</span>
                   <span className="text-[11px] text-slate-400 font-semibold">Event Ready</span>
                 </div>
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-sky-400 block">{eventAllocatedResources.length}</span>
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-sky-400 block">{eventAllocatedResources.length}</span>
                   <span className="text-[11px] text-slate-400 font-semibold">Assets Assigned</span>
                 </div>
-                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-4 py-2.5">
-                  <span className="text-xl font-extrabold text-yellow-400 block">{dutyRosters.length}</span>
+                <div className="bg-[#091426]/90 border border-slate-800 rounded-xl px-3.5 py-2">
+                  <span className="text-lg sm:text-xl font-extrabold text-yellow-400 block">{dutyRosters.length}</span>
                   <span className="text-[11px] text-slate-400 font-semibold">Duty Links</span>
                 </div>
               </div>
             </div>
 
-            {/* LIVE SAILING COMMITTEE HANDOVER INBOX (FROM APP 1 STAGE 4) */}
             {unimportedConfirmedEvents.length > 0 && (
               <div className="bg-gradient-to-r from-emerald-950/50 to-[#0E1E36] border border-emerald-500/40 rounded-2xl p-5 shadow-xl space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                      <Award className="w-4 h-4" /> New Ratified Open Events Ready for Weekend Delivery
-                    </span>
-                    <p className="text-xs text-slate-300 mt-0.5">
-                      Confirmed by the Full Sailing Committee in Open Events &amp; Fleet Planner — 1-click import carries over the named RO/OOD, Lead Coxswain, Facilities note, and locked boats.
-                    </p>
-                  </div>
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <Award className="w-4 h-4" /> New Ratified Open Events Ready for Weekend Delivery
+                  </span>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Confirmed by the Full Sailing Committee in LEPT Planner — 1-click import carries over RO/OOD, Beachmaster hurdle, Lead Coxswain, Facilities plan, and locked boats.
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {unimportedConfirmedEvents.map((cev) => {
                     const fa = cev.functionalAssignments || {};
+                    const bmReq = typeof fa.beachmasterRequired === 'boolean' ? fa.beachmasterRequired : Number(cev.expectedBoats) >= 60;
                     return (
                       <div key={cev.id} className="bg-[#091426] border border-slate-800 rounded-xl p-4 flex flex-col justify-between gap-3 text-xs">
                         <div className="space-y-1">
@@ -1064,6 +1084,7 @@ export default function App() {
                           <h3 className="text-sm font-extrabold text-white">{cev.title}</h3>
                           <p className="text-slate-400">
                             Sponsor: <strong className="text-slate-200">{cev.memberCoordinator}</strong> • RO/OOD: <strong className="text-sky-300">{fa.assignedRoOrOod || 'TBC'}</strong> • Lead Cox: <strong className="text-emerald-300">{fa.leadCoxswain || 'TBC'}</strong>
+                            {bmReq && <> • Beachmaster: <strong className="text-amber-300">{fa.assignedBeachmaster || 'TBC'}</strong></>}
                           </p>
                           {fa.facilitiesPlanNote && (
                             <p className="text-amber-200/90 italic">Facilities: {fa.facilitiesPlanNote}</p>
@@ -1091,10 +1112,10 @@ export default function App() {
                   <button
                     key={card.id}
                     onClick={() => setActiveView(card.id)}
-                    className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-2xl p-5 text-left transition-all shadow-lg flex flex-col justify-between space-y-4 group"
+                    className="bg-[#0E1E36] hover:bg-[#132746] border border-slate-800 hover:border-yellow-400/50 rounded-2xl p-5 text-left transition-all shadow-lg flex flex-col justify-between space-y-4 group min-w-0"
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="p-2.5 rounded-xl bg-[#091426] border border-slate-800">
                           <Icon className={`w-5 h-5 ${card.accent}`} />
                         </div>
@@ -1120,34 +1141,82 @@ export default function App() {
         )}
 
         {/* =================================================================== */}
-        {/* LEADERSHIP STRIP (INCLUDES STAGE 2 NAMED COXSWAIN & FACILITIES PLAN) */}
+        {/* LEADERSHIP STRIP + HARD RACE-DAY OFFICIAL READINESS HURDLE          */}
         {/* =================================================================== */}
         {activeView !== 'home' && currentEvent && (
-          <div className="bg-[#0E1E36] rounded-2xl border border-slate-800 p-4 shadow-lg space-y-3">
+          <div className="bg-[#0E1E36] rounded-2xl border border-slate-800 p-4 shadow-lg space-y-3 min-w-0">
+            {/* HARD RACE-DAY OFFICIAL BLOCKER ALERT */}
+            {missingOfficials.length > 0 && (
+              <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-start sm:items-center gap-2 font-bold">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    Pre-Event Official Hurdle (Readiness Capped at 90%): Named{' '}
+                    <strong className="text-white underline">{missingOfficials.join(' & ')}</strong> must be assigned before the event happens.
+                  </span>
+                </div>
+                {can.editLeaders && !editingLeaders && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeaderForm({
+                        coordinator: currentEvent.coordinator || '',
+                        ood: currentEvent.ood || '',
+                        beachmasterRequired: typeof currentEvent.beachmasterRequired === 'boolean' ? currentEvent.beachmasterRequired : Boolean(currentEvent.isLargeOrWinterEvent),
+                        beachmaster: currentEvent.beachmaster || '',
+                        leadCoxswain: currentEvent.leadCoxswain || '',
+                        facilitiesPlanNote: currentEvent.facilitiesPlanNote || '',
+                      });
+                      setEditingLeaders(true);
+                    }}
+                    className="px-3 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-extrabold shrink-0"
+                  >
+                    Assign Officials Now
+                  </button>
+                )}
+              </div>
+            )}
+
             {editingLeaders && can.editLeaders ? (
               <div className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-slate-400 mb-1">Member Coordinator</label>
-                    <input value={leaderForm.coordinator} onChange={(e) => setLeaderForm({ ...leaderForm, coordinator: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                    <input value={leaderForm.coordinator} onChange={(e) => setLeaderForm({ ...leaderForm, coordinator: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold text-base sm:text-xs" />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Officer of the Day (OOD) / RO</label>
-                    <input value={leaderForm.ood} onChange={(e) => setLeaderForm({ ...leaderForm, ood: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                    <label className="block text-slate-400 mb-1">Officer of the Day (OOD) / RO *</label>
+                    <input value={leaderForm.ood} onChange={(e) => setLeaderForm({ ...leaderForm, ood: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold text-base sm:text-xs" />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Lead DW Coxswain</label>
-                    <input value={leaderForm.leadCoxswain} onChange={(e) => setLeaderForm({ ...leaderForm, leadCoxswain: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                    <label className="block text-slate-400 mb-1">Lead DW Coxswain *</label>
+                    <input value={leaderForm.leadCoxswain} onChange={(e) => setLeaderForm({ ...leaderForm, leadCoxswain: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold text-base sm:text-xs" />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Beachmaster</label>
-                    <input value={leaderForm.beachmaster} onChange={(e) => setLeaderForm({ ...leaderForm, beachmaster: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold" />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-slate-400">Beachmaster</label>
+                      <label className="inline-flex items-center gap-1 text-[11px] text-amber-300 font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={leaderForm.beachmasterRequired}
+                          onChange={(e) => setLeaderForm({ ...leaderForm, beachmasterRequired: e.target.checked })}
+                        />
+                        Required
+                      </label>
+                    </div>
+                    <input
+                      disabled={!leaderForm.beachmasterRequired}
+                      placeholder={leaderForm.beachmasterRequired ? 'Enter Beachmaster name' : 'Not Required'}
+                      value={leaderForm.beachmasterRequired ? leaderForm.beachmaster : 'Not Required'}
+                      onChange={(e) => setLeaderForm({ ...leaderForm, beachmaster: e.target.value })}
+                      className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold text-base sm:text-xs disabled:opacity-50"
+                    />
                   </div>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2 items-end">
                   <div className="flex-1 w-full">
                     <label className="block text-slate-400 mb-1">Facilities &amp; Galley Plan Note</label>
-                    <input value={leaderForm.facilitiesPlanNote} onChange={(e) => setLeaderForm({ ...leaderForm, facilitiesPlanNote: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                    <input value={leaderForm.facilitiesPlanNote} onChange={(e) => setLeaderForm({ ...leaderForm, facilitiesPlanNote: e.target.value })} className="w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
                   </div>
                   <div className="flex gap-2">
                     <button onClick={handleSaveLeaders} className="py-2 px-4 rounded-lg bg-emerald-500 text-slate-950 font-bold flex items-center gap-1"><Save className="w-3.5 h-3.5" /> Save</button>
@@ -1164,24 +1233,34 @@ export default function App() {
                   </div>
                   <div>
                     <span className="text-slate-400 block uppercase font-semibold">Officer of the Day / RO</span>
-                    <span className="text-sm font-bold text-sky-400 flex items-center gap-1"><ShieldCheck className="w-4 h-4 shrink-0" /> {currentEvent.ood}</span>
+                    <span className={`text-sm font-bold flex items-center gap-1 ${isOfficialUnassigned(currentEvent.ood) ? 'text-rose-400' : 'text-sky-400'}`}>
+                      <ShieldCheck className="w-4 h-4 shrink-0" /> {currentEvent.ood || 'TBC'}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block uppercase font-semibold">Lead DW Coxswain</span>
-                    <span className="text-sm font-bold text-emerald-400 flex items-center gap-1"><LifeBuoy className="w-4 h-4 shrink-0" /> {currentEvent.leadCoxswain || 'TBC'}</span>
+                    <span className={`text-sm font-bold flex items-center gap-1 ${isOfficialUnassigned(currentEvent.leadCoxswain) ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      <LifeBuoy className="w-4 h-4 shrink-0" /> {currentEvent.leadCoxswain || 'TBC'}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block uppercase font-semibold">Beachmaster</span>
-                    <span className="text-sm font-bold text-amber-300 flex items-center gap-1"><Waves className="w-4 h-4 text-amber-400 shrink-0" /> {currentEvent.beachmaster}</span>
+                    <span className={`text-sm font-bold flex items-center gap-1 ${
+                      (typeof currentEvent.beachmasterRequired === 'boolean' ? currentEvent.beachmasterRequired : Boolean(currentEvent.isLargeOrWinterEvent)) && isOfficialUnassigned(currentEvent.beachmaster)
+                        ? 'text-rose-400'
+                        : 'text-amber-300'
+                    }`}>
+                      <Waves className="w-4 h-4 text-amber-400 shrink-0" /> {currentEvent.beachmaster || 'TBC'}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex-1">
                       <span className="text-slate-400 block uppercase font-semibold">Readiness ({stats.done}/{stats.total})</span>
                       <div className="flex items-center gap-2 mt-1">
                         <div className="flex-1 bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                          <div className="bg-emerald-500 h-2.5 transition-all" style={{ width: `${stats.pct}%` }} />
+                          <div className={`h-2.5 transition-all ${missingOfficials.length > 0 ? 'bg-amber-400' : 'bg-emerald-500'}`} style={{ width: `${stats.pct}%` }} />
                         </div>
-                        <span className="text-sm font-extrabold text-emerald-400">{stats.pct}%</span>
+                        <span className={`text-sm font-extrabold ${missingOfficials.length > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>{stats.pct}%</span>
                       </div>
                     </div>
                     {can.editLeaders && (
@@ -1190,6 +1269,7 @@ export default function App() {
                           setLeaderForm({
                             coordinator: currentEvent.coordinator || '',
                             ood: currentEvent.ood || '',
+                            beachmasterRequired: typeof currentEvent.beachmasterRequired === 'boolean' ? currentEvent.beachmasterRequired : Boolean(currentEvent.isLargeOrWinterEvent),
                             beachmaster: currentEvent.beachmaster || '',
                             leadCoxswain: currentEvent.leadCoxswain || '',
                             facilitiesPlanNote: currentEvent.facilitiesPlanNote || '',
@@ -1272,11 +1352,11 @@ export default function App() {
 
               {can.editRaci && (
                 <form onSubmit={handleAddTask} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-800">
-                  <input type="text" placeholder="Add RJ checklist item or event deliverable..." value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
-                  <select value={newTaskPhase} onChange={(e) => setNewTaskPhase(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+                  <input type="text" placeholder="Add RJ checklist item or event deliverable..." value={newTaskTitle} onChange={(e) => setNewTaskTitle(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white" />
+                  <select value={newTaskPhase} onChange={(e) => setNewTaskPhase(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-base sm:text-xs text-white">
                     {(systemLists.phases || []).map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
-                  <select value={newTaskRole} onChange={(e) => setNewTaskRole(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white">
+                  <select value={newTaskRole} onChange={(e) => setNewTaskRole(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-base sm:text-xs text-white">
                     {(systemLists.roles || []).map((r) => <option key={r} value={r}>R: {r}</option>)}
                   </select>
                   <button type="submit" className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 px-4 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1">
@@ -1351,11 +1431,10 @@ export default function App() {
             <div>
               <h2 className="text-xl font-bold text-white">Fleet &amp; Site Readiness Board</h2>
               <p className="text-xs sm:text-sm text-slate-400">
-                Live Green / Amber / Red status board synced with Open Events &amp; Fleet Planner.
+                Live Green / Amber / Red status board synced with LEPT Planner.
               </p>
             </div>
 
-            {/* 3-STEP FLEET LIFECYCLE GUIDED STRIP (MATCHES v1.8.0 APP 1) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <button
                 type="button"
@@ -1401,13 +1480,13 @@ export default function App() {
             {showAddAssetBar && can.editFleet && (
               <form onSubmit={handleAddResource} className="bg-[#0E1E36] border border-yellow-400/40 rounded-2xl p-4 flex flex-col sm:flex-row gap-2 items-center text-xs shadow-lg">
                 <span className="font-bold text-yellow-400 whitespace-nowrap">+ Add Club Asset / Space:</span>
-                <input required placeholder="Asset name (e.g. Safety RIB 5, Training Room)" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                <input required placeholder="Asset name (e.g. Safety RIB 5, Training Room)" value={newResName} onChange={(e) => setNewResName(e.target.value)} className="flex-1 w-full bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                <select value={newResCategory} onChange={(e) => setNewResCategory(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs">
                   <option value="On-Water Fleet">On-Water Fleet</option>
                   <option value="Club Training Fleet">Club Training Fleet</option>
                   <option value="Ashore & Facilities">Ashore &amp; Facilities</option>
                 </select>
-                <select value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white">
+                <select value={newResOwner} onChange={(e) => setNewResOwner(e.target.value)} className="w-full sm:w-auto bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs">
                   {(systemLists.roles || []).map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
                 <button type="submit" className="w-full sm:w-auto px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold">Save Asset</button>
@@ -1428,7 +1507,7 @@ export default function App() {
                 const isAllocated = (currentEvent?.allocatedResourceIds || []).includes(res.id);
                 const editable = canEditResource(res);
                 return (
-                  <div key={res.id} className={`bg-[#0E1E36] rounded-2xl border p-4 space-y-3 shadow-lg ${res.status === 'out-of-service' ? 'border-rose-500/50' : res.status === 'restricted' ? 'border-amber-500/40' : 'border-slate-800'}`}>
+                  <div key={res.id} className={`bg-[#0E1E36] rounded-2xl border p-4 space-y-3 shadow-lg min-w-0 ${res.status === 'out-of-service' ? 'border-rose-500/50' : res.status === 'restricted' ? 'border-amber-500/40' : 'border-slate-800'}`}>
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="text-[11px] font-bold uppercase text-slate-400 block">{res.category} • {res.ownerRole}</span>
@@ -1460,7 +1539,7 @@ export default function App() {
 
                     {editingNoteId === res.id && editable ? (
                       <div className="flex gap-1.5 pt-1">
-                        <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="Enter readiness / defect note..." className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                        <input value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="Enter readiness / defect note..." className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-1.5 text-base sm:text-xs text-white" />
                         <button onClick={() => handleSaveResourceNote(res)} className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">Save</button>
                       </div>
                     ) : (
@@ -1483,26 +1562,26 @@ export default function App() {
         {/* DUTY CHECK-IN LINKS                                                 */}
         {/* =================================================================== */}
         {activeView === 'duties' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="bg-gradient-to-r from-[#0E1E36] to-[#13294B] border border-yellow-400/30 rounded-2xl p-5 shadow-lg">
               <span className="text-xs font-bold uppercase tracking-wider text-yellow-400">Zero-Login Weekend Official Check-Ins</span>
               <h2 className="text-xl font-bold text-white mt-0.5">Weekend Duty Roster &amp; One-Click Email Links</h2>
-              <p className="text-sm text-slate-300 mt-1">
+              <p className="text-xs sm:text-sm text-slate-300 mt-1">
                 Send rostered Race Officers, OODs, and Coxswains a tokenized mobile link—they tap once from their email to confirm duty or flag boat readiness without a PIN.
               </p>
             </div>
 
             {can.manageDuties && (
               <form onSubmit={handleAddDutySlot} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 text-xs">
-                <input required placeholder="Date (e.g. 17–18 Apr 2027)" value={newDutyDate} onChange={(e) => setNewDutyDate(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <select value={newDutySession} onChange={(e) => setNewDutySession(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-white">
+                <input required placeholder="Date (e.g. 17–18 Apr 2027)" value={newDutyDate} onChange={(e) => setNewDutyDate(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                <select value={newDutySession} onChange={(e) => setNewDutySession(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-white text-base sm:text-xs">
                   <option value="All Day">All Day</option>
                   <option value="AM">AM</option>
                   <option value="PM">PM</option>
                 </select>
-                <input required placeholder="Duty Role" value={newDutyRole} onChange={(e) => setNewDutyRole(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <input required placeholder="Volunteer Name" value={newDutyName} onChange={(e) => setNewDutyName(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                <input placeholder="Volunteer Email" value={newDutyEmail} onChange={(e) => setNewDutyEmail(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                <input required placeholder="Duty Role" value={newDutyRole} onChange={(e) => setNewDutyRole(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                <input required placeholder="Volunteer Name" value={newDutyName} onChange={(e) => setNewDutyName(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
+                <input placeholder="Volunteer Email" value={newDutyEmail} onChange={(e) => setNewDutyEmail(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white text-base sm:text-xs" />
                 <button type="submit" className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-extrabold rounded-lg px-3 py-2">+ Add Duty Slot</button>
               </form>
             )}
@@ -1514,7 +1593,7 @@ export default function App() {
                 const mailBody = encodeURIComponent(`Hi ${duty.volunteerName},\n\nThank you for covering ${duty.dutyRole} for ${duty.eventName} on ${duty.date} (${duty.session}).\n\nPlease tap your personal 1-click check-in link below (no login or PIN required) to confirm your duty and boat readiness:\n${actionUrl}\n\nVHF Net: Ch 37 / M1 / P1 (Rutland 1)\nRutland Sailing Club`);
 
                 return (
-                  <div key={duty.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3">
+                  <div key={duty.id} className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="text-[11px] font-bold uppercase text-yellow-400 block">{duty.date} ({duty.session}) • {duty.dutyRole}</span>
@@ -1615,10 +1694,10 @@ export default function App() {
         {/* TEMPLATES & LISTS ADMIN                                             */}
         {/* =================================================================== */}
         {activeView === 'admin' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div>
               <h2 className="text-xl font-bold text-white">Templates &amp; Lists Admin</h2>
-              <p className="text-sm text-slate-400">Maintain operational roles, master RACI/RJ checklist templates, and coordinator playbook items.</p>
+              <p className="text-xs sm:text-sm text-slate-400">Maintain operational roles, master RACI/RJ checklist templates, and coordinator playbook items.</p>
             </div>
 
             <div className="bg-[#0E1E36] border border-slate-800 rounded-2xl p-5 space-y-4">
@@ -1635,7 +1714,7 @@ export default function App() {
               </div>
               {can.manageAdminTemplates && (
                 <form onSubmit={handleAddRole} className="flex gap-2 max-w-md">
-                  <input placeholder="New role title" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+                  <input placeholder="New role title" value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} className="flex-1 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white" />
                   <button type="submit" className="px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-xs">Add Role</button>
                 </form>
               )}
@@ -1659,11 +1738,11 @@ export default function App() {
 
               {can.manageAdminTemplates && (
                 <form onSubmit={handleAddTemplateTask} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-2 border-t border-slate-800 text-xs">
-                  <input required placeholder="New master checklist item..." value={newTemplateTitle} onChange={(e) => setNewTemplateTitle(e.target.value)} className="lg:col-span-2 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                  <select value={newTemplatePhase} onChange={(e) => setNewTemplatePhase(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-white">
+                  <input required placeholder="New master checklist item..." value={newTemplateTitle} onChange={(e) => setNewTemplateTitle(e.target.value)} className="lg:col-span-2 bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white" />
+                  <select value={newTemplatePhase} onChange={(e) => setNewTemplatePhase(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-base sm:text-xs text-white">
                     {(systemLists.phases || []).map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
-                  <select value={newTemplateR} onChange={(e) => setNewTemplateR(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-white">
+                  <select value={newTemplateR} onChange={(e) => setNewTemplateR(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-2.5 py-2 text-base sm:text-xs text-white">
                     {(systemLists.roles || []).map((r) => <option key={r} value={r}>R: {r}</option>)}
                   </select>
                   <button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg px-3 py-2">+ Add to Template</button>
@@ -1688,8 +1767,8 @@ export default function App() {
               </div>
               {can.manageAdminTemplates && (
                 <form onSubmit={handleAddPackItem} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-xs">
-                  <input required placeholder="Card Heading" value={newPackStep} onChange={(e) => setNewPackStep(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
-                  <input required placeholder="Guidance / Policy detail..." value={newPackDetail} onChange={(e) => setNewPackDetail(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-white" />
+                  <input required placeholder="Card Heading" value={newPackStep} onChange={(e) => setNewPackStep(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white" />
+                  <input required placeholder="Guidance / Policy detail..." value={newPackDetail} onChange={(e) => setNewPackDetail(e.target.value)} className="bg-[#091426] border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white" />
                   <button type="submit" className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold rounded-lg px-3 py-2">+ Add Guidance Card</button>
                 </form>
               )}
